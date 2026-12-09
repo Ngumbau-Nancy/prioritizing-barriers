@@ -1,0 +1,1741 @@
+---
+title: "INSIGHT analysis"
+author: "Nancy Ngumbau and Tessa Concepcion"
+date: "`r format(Sys.time(), '%d %B, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float:
+      collapsed: true
+    theme: cosmo      # clean Bootstrap theme
+    df_print: paged    # tables print with pagination
+fontsize: 11pt
+geometry: margin=0.5in
+editor_options: 
+  chunk_output_type: console
+---
+
+
+
+```{r setup, include=FALSE}
+rm(list=ls())
+
+set.seed(143)
+#install.packages("REDCapTidieR")
+#install.packages("ggalluvial")
+library(ggplot2)
+library(tidyverse)
+library(REDCapTidieR)
+library(ggrepel)
+library(ggalluvial) 
+library(patchwork)
+library(summarytools)
+library(boot)
+
+
+setwd("/Users/mutunga/Documents/Nancy PhD/Aim 2")
+knitr::opts_chunk$set(message=FALSE, echo=FALSE)
+```
+
+
+```{r Import data from R}
+load("insight.Rda")
+data <- data %>%
+  filter(
+    dem_stakeholder_sp != "2025Ny@bs",
+    !record_id %in% c(1016, 1030)
+  )
+
+```
+
+```{r Baseline characteristics}
+#Age
+freq(data$dem_age)
+summary(data$dem_age)
+
+#Sex
+freq(data$dem_sex)
+data <- data %>%
+  mutate(dem_sex = recode(as.factor(dem_sex),
+                          "1" = "Male",
+                          "0" = "Female"))
+summarytools::freq(data$dem_sex)
+
+#Level of education
+freq(data$dem_ed)
+data <- data %>%
+  mutate(level_educ = case_when(dem_ed < '4' ~ 'Secondary school',
+                                dem_ed == '4' ~ 'Diploma',
+                                dem_ed > '4' ~ 'Degree'))
+freq(data$level_educ)
+summarytools::freq(data$level_educ)
+
+#Stakeholder representation
+freq(data$dem_stakeholder)
+table(data$dem_stakeholder_sp, data$dem_stakeholder)
+
+data <- data %>%
+  mutate(stake_holder = case_when(dem_stakeholder == '1' ~ 'County',
+                                  dem_stakeholder == '2' ~ 'County',
+                                dem_stakeholder == '5' ~ 'Implementing partner',
+                                dem_stakeholder == '6' ~ 'HCW',
+                                dem_stakeholder == '7' ~ 'HCW',
+                                dem_stakeholder == '8' ~ 'CAB',
+                                dem_stakeholder == '10' ~ 'Men users', 
+                                dem_stakeholder == '11' ~ 'Pregnant women',
+                                dem_stakeholder_sp == 'SCHMT' ~ 'County',
+                                dem_stakeholder_sp == 'Sub county HIV AIDS and STI cordinagir' ~ 'County'))
+freq(data$stake_holder)
+summarytools::freq(data$stake_holder)
+
+data <- data %>%
+  mutate(stake_cat = case_when(stake_holder == 'CAB' ~ 'Community',
+                               stake_holder == 'County' ~ 'Health system',
+                               stake_holder == 'HCW' ~ 'Health system',
+                               stake_holder == 'Implementing partner' ~ 'Health system',
+                               stake_holder == 'Men users' ~ 'Community',
+                               stake_holder == 'Pregnant women' ~ 'Community'))
+
+freq(data$stake_cat)
+
+# Knowledge of guidelines for depression
+table(data$dem_guideline)
+data <- data %>%
+  mutate(dem_guideline = recode(as.factor(dem_guideline),
+                                "1" = "Yes",
+                                "0" = "No"))
+table(data$dem_guideline, data$stake_holder)
+summarytools::freq(data$dem_guideline)
+
+# Knowledge of guidelines for HTN
+table(data$dem_htn)
+data <- data %>%
+  mutate(dem_htn = recode(as.factor(dem_htn),
+                                "1" = "Yes",
+                                "0" = "No"))
+summarytools::freq(data$dem_htn)
+
+# Knowledge of guidelines for hivst
+table(data$dem_hivst)
+data <- data %>%
+  mutate(dem_hivst = recode(as.factor(dem_hivst),
+                                "1" = "Yes",
+                                "0" = "No"))
+summarytools::freq(data$dem_hivst)
+
+# Knowledge of HIVST
+table(data$dem_knowledge)
+data <- data %>%
+  mutate(dem_knowledge = recode(as.factor(dem_knowledge),
+                                "1" = "Heard about HIVST",
+                                "2" = "Seen a HIVST",
+                                "3" = "Counselled on HIVST",
+                                "4" = "Given/used a HIVST"))
+summarytools::freq(data$dem_knowledge)
+table(data$dem_resources)
+
+```
+
+```{r Data cleaning}
+
+data <- data %>% mutate(across(imp_1:addr_17_1, ~ as.numeric(.)))
+data <- data %>% mutate(across(imp_w1:addr_w11, ~ as.numeric(.)))
+
+#there is no imp_w4 or addr_w4, so I'm shifting back the variables 5:11 by one
+data <- data %>% 
+  rename_with(~ paste0("imp_w", as.numeric(sub("imp_w", "", .)) - 1), matches("^imp_w([5-9]|10|11)$")) %>%
+  rename_with(~ paste0("addr_w", as.numeric(sub("addr_w", "", .)) - 1), matches("^addr_w([5-9]|10|11)$"))
+
+```
+
+
+# Screening for hypertension and diabetes in men
+
+```{r Importance vs addressability}
+imp_vars <- paste0("imp_", 1:15)
+addr_vars <- paste0("addr_", 1:15)
+
+imp_vs_addr <- tibble(item = 1:15,
+                      imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+                      imp_sd   = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+                      addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)))
+imp_vs_addr
+
+mean_x = mean(imp_vs_addr$imp_mean)
+mean_y = mean(imp_vs_addr$addr_mean)
+corr = cor(imp_vs_addr$imp_mean, imp_vs_addr$addr_mean)
+corr
+pearson = cor.test(imp_vs_addr$imp_mean, imp_vs_addr$addr_mean, method = "pearson")
+pearson
+pearson$estimate
+imp_vs_addr
+
+spear = cor.test(imp_vs_addr$imp_mean, imp_vs_addr$addr_mean, method = "spearman")
+spear
+spear$estimate
+
+# Function to calculate Spearman's correlation
+spearman_fun <- function(data, indices) {
+  d <- data[indices, ]
+  cor(d$imp_mean, d$addr_mean, method = "spearman")
+}
+
+# Bootstrap with 2,000 resamples
+set.seed(123)
+
+boot_result <- boot(
+  data = imp_vs_addr,
+  statistic = spearman_fun,
+  R = 2000
+)
+
+# Display the 95% confidence interval
+boot.ci(boot_result, type = "perc")
+shapiro.test(imp_vs_addr$imp_mean)
+shapiro.test(imp_vs_addr$addr_mean)
+
+hist(imp_vs_addr$imp_mean)
+qqnorm(imp_vs_addr$imp_mean)
+qqline(imp_vs_addr$imp_mean)
+
+plot1 <- ggplot(imp_vs_addr, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: More important/More addressable\nII: Less important/More addressable\nIII: Less important/Less addressable\nIV: More important/More addressable",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1
+
+
+```
+
+```{r Importance vs addressability - reviewer}
+imp_vs_addr_2 <- tibble(
+  item = 1:15,
+  n_rated = sapply(data[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addressability = sapply(data[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data[addr_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE))
+)
+imp_vs_addr_2
+View(imp_vs_addr_2)
+summary(data$imp_1)
+summary(data$imp_1)[c(3,2,5)]
+sapply(data[paste0("imp_", 1:15)], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+summary(data$addr_1)
+summary(data$addr_1)[c(3,2,5)]
+sapply(data[paste0("addr_", 1:15)], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+
+plot1r <- ggplot(imp_vs_addr, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+plot1r
+
+```
+
+
+```{r Importance vs frequency}
+
+imp_vars <- paste0("imp_", 1:15)
+freq_vars <- paste0("freq_", 1:15)
+
+imp_vs_freq <- tibble(item = 1:15,
+                      imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+                      imp_sd   = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)))
+
+imp_vs_freq
+mean_x = mean(imp_vs_freq$imp_mean)
+mean_x
+mean_y = mean(imp_vs_freq$freq_mean)
+mean_y
+corr = cor(imp_vs_freq$imp_mean, imp_vs_freq$freq_mean)
+corr
+
+shapiro.test(imp_vs_freq$imp_mean)
+shapiro.test(imp_vs_freq$freq_mean)
+
+hist(imp_vs_freq$imp_mean)
+qqnorm(imp_vs_freq$imp_mean)
+qqline(imp_vs_freq$freq_mean)
+
+pearson = cor.test(imp_vs_freq$imp_mean, imp_vs_freq$freq_mean, method = "pearson")
+pearson
+pearson$estimate
+imp_vs_freq
+
+spear = cor.test(imp_vs_freq$imp_mean, imp_vs_freq$freq_mean, method = "spearman")
+spear
+spear$estimate
+
+
+plot2 <- ggplot(imp_vs_freq, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: Less important/Less frequent\nII: More important/Less frequent\nIII: Less important/More frequent\nIV: More important/More frequent",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2
+
+```
+
+```{r Importance vs frequency - reviewer}
+imp_vs_freq_2 <- tibble(
+  item = 1:15,
+  imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd   = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  n_rated = sapply(data[freq_vars], function(x) sum(!is.na(x))),
+  freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_2
+View(imp_vs_freq_2)
+summary(data$freq_1)
+summary(data$freq_1)[c(3,2,5)]
+sapply(data[paste0("freq_", 1:15)], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+
+plot2r <- ggplot(imp_vs_freq, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority- More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2r
+```
+
+```{r Addressability vs frequency}
+
+addr_vars <- paste0("addr_", 1:15)
+freq_vars <- paste0("freq_", 1:15)
+
+addr_vs_freq <- tibble(item = 1:15,
+                      addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)))
+
+mean_x = mean(addr_vs_freq$addr_mean)
+mean_x
+mean_y = mean(addr_vs_freq$freq_mean)
+mean_y
+corr = cor(addr_vs_freq$addr_mean, addr_vs_freq$freq_mean)
+
+pearson = cor.test(addr_vs_freq$addr_mean, addr_vs_freq$freq_mean, method = "pearson")
+pearson
+pearson$estimate
+addr_vs_freq
+
+spear = cor.test(addr_vs_freq$addr_mean, addr_vs_freq$freq_mean, method = "spearman")
+spear
+spear$estimate
+
+plot3 <- ggplot(addr_vs_freq, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: Less addressable/Less frequent\nII: More addressable/Less frequent\nIII: Less addressable/More frequent\nIV: More addressable/More frequent",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3
+
+```
+
+```{r Addressability vs frequency - reviewer}
+plot3r <- ggplot(addr_vs_freq, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent - Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: Context-dependent - More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3r
+```
+
+```{r Patching the plots together}
+
+# Uses the "patchwork" library
+
+plot1 + plot2 + plot3
+ggsave("Go zone plots.png", height = 5, width = 15)
+
+```
+
+```{r Patching the plots together}
+plot1r + plot2r + plot3r
+ggsave("Go zone plots.png", height = 5, width = 15)
+
+```
+
+
+```{r Sensitivity check}
+table(data$dem_sex, useNA = "ifany")
+
+data_female <- data %>%
+  filter(dem_sex == "Female")
+
+### Importance versus addressability
+imp_vs_addr_female <- tibble(
+  item = 1:15,
+  n_rated = sapply(data_female[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addressability = sapply(data_female[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_female[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  imp_mean = sapply(data_female[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_female[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_female[addr_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_female[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_female[addr_vars], function(x) sd(x, na.rm = TRUE))
+)
+imp_vs_addr_female
+
+plot1_female <- ggplot(imp_vs_addr_female, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+plot1_female
+
+### Importance versus frequency
+imp_vs_freq_female <- tibble(
+  item = 1:15,
+  imp_mean = sapply(data_female[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd   = sapply(data_female[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_female[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  n_rated = sapply(data_female[freq_vars], function(x) sum(!is.na(x))),
+  freq_mean = sapply(data_female[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data_female[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_female[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_female
+
+plot2_female <- ggplot(imp_vs_freq_female, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority- More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_female
+
+addr_vs_freq_female <- tibble(item = 1:15,
+                      addr_mean = sapply(data_female[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_female[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_female[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_female[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_female
+
+plot3_female <- ggplot(addr_vs_freq_female, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent - Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: Context-dependent - More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_female
+
+data_male <- data %>%
+  filter(dem_sex == "Male")
+
+### Importance versus addressability
+imp_vs_addr_male <- tibble(
+  item = 1:15,
+  n_rated = sapply(data_male[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addressability = sapply(data_male[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_male[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  imp_mean = sapply(data_male[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_male[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_male[addr_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_male[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_male[addr_vars], function(x) sd(x, na.rm = TRUE))
+)
+imp_vs_addr_male
+
+plot1_male <- ggplot(imp_vs_addr_male, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+plot1_male
+
+### Importance versus frequency
+imp_vs_freq_male <- tibble(
+  item = 1:15,
+  imp_mean = sapply(data_male[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd   = sapply(data_male[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_male[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  n_rated = sapply(data_male[freq_vars], function(x) sum(!is.na(x))),
+  freq_mean = sapply(data_male[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data_male[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_male[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_male
+
+plot2_male <- ggplot(imp_vs_freq_male, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority- More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_male
+
+### Addressability versus frequency
+addr_vs_freq_male <- tibble(item = 1:15,
+                      addr_mean = sapply(data_male[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_male[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_male[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_male[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_male
+
+plot3_male <- ggplot(addr_vs_freq_male, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent - Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: Context-dependent - More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_male
+
+### Stakeholder sensitivity analysis
+
+data_community <- data %>%
+  filter(stake_cat == "Community")
+
+### Importance versus addressability
+imp_vs_addr_community <- tibble(
+  item = 1:15,
+  n_rated = sapply(data_community[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addressability = sapply(data_community[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_community[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  imp_mean = sapply(data_community[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_community[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_community[addr_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_community[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_community[addr_vars], function(x) sd(x, na.rm = TRUE))
+)
+imp_vs_addr_community
+
+plot1_community <- ggplot(imp_vs_addr_community, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+plot1_community
+
+### Importance versus frequency
+imp_vs_freq_community <- tibble(
+  item = 1:15,
+  imp_mean = sapply(data_community[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd   = sapply(data_community[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_community[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  n_rated = sapply(data_community[freq_vars], function(x) sum(!is.na(x))),
+  freq_mean = sapply(data_community[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data_community[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_community[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_community
+
+plot2_community <- ggplot(imp_vs_freq_community, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority- More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_community
+
+addr_vs_freq_community <- tibble(item = 1:15,
+                      addr_mean = sapply(data_community[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_community[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_community[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_community[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_community
+
+plot3_community <- ggplot(addr_vs_freq_community, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent - Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: Context-dependent - More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_community
+
+data_health <- data %>%
+  filter(stake_cat == "Health system")
+
+### Importance versus addressability
+imp_vs_addr_health <- tibble(
+  item = 1:15,
+  n_rated = sapply(data_health[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addressability = sapply(data_health[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_health[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  imp_mean = sapply(data_health[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_health[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_health[addr_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_health[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_health[addr_vars], function(x) sd(x, na.rm = TRUE))
+)
+imp_vs_addr_health
+
+plot1_health <- ggplot(imp_vs_addr_health, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                                ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+plot1_health
+
+### Importance versus frequency
+imp_vs_freq_health <- tibble(
+  item = 1:15,
+  imp_mean = sapply(data_health[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd   = sapply(data_health[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_health[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  n_rated = sapply(data_health[freq_vars], function(x) sum(!is.na(x))),
+  freq_mean = sapply(data_health[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data_health[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_health[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_health
+
+plot2_health <- ggplot(imp_vs_freq_health, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority- More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2),
+          ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_health
+
+### Addressability versus frequency
+addr_vs_freq_health <- tibble(item = 1:15,
+                      addr_mean = sapply(data_health[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_health[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_health[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_health[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_health
+
+plot3_health <- ggplot(addr_vs_freq_health, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent - Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: Context-dependent - More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_health
+
+```
+
+
+
+
+```{r Top barriers}
+
+# Go zone
+Reduce(intersect, list(
+  imp_vs_addr %>% filter(imp_mean > mean(imp_mean, na.rm = TRUE), addr_mean > mean(addr_mean, na.rm = TRUE)) %>% pull(item),
+  imp_vs_freq %>% filter(imp_mean > mean(imp_mean, na.rm = TRUE), freq_mean > mean(freq_mean, na.rm = TRUE)) %>% pull(item),
+  addr_vs_freq %>% filter(addr_mean > mean(addr_mean, na.rm = TRUE), freq_mean > mean(freq_mean, na.rm = TRUE)) %>% pull(item)))
+
+
+# No go zone
+Reduce(intersect, list(
+  imp_vs_addr %>% filter(imp_mean < mean(imp_mean, na.rm = TRUE), addr_mean < mean(addr_mean, na.rm = TRUE)) %>% pull(item),
+  imp_vs_freq %>% filter(imp_mean < mean(imp_mean, na.rm = TRUE), freq_mean < mean(freq_mean, na.rm = TRUE)) %>% pull(item),
+  addr_vs_freq %>% filter(addr_mean < mean(addr_mean, na.rm = TRUE), freq_mean < mean(freq_mean, na.rm = TRUE)) %>% pull(item)))
+
+```
+
+```{r Barrier tables}
+
+barriers <- tribble(
+  ~item, ~Description,
+   1, "Lack of awareness of the need for screening",
+   2, "Harmful gender norms (belief that men are strong and don't get sick)",
+   3, "Long queues and waiting times or unavailability of healthcare worker",
+   4, "Not feeling sick so why screen",
+   5, "Fear of diagnosis of hypertension and diabetes",
+   6, "Peer influence",
+   7, "Lack of private spaces in health facilities and fear of breach of confidentiality by healthcare providers",
+   8, "Community and/or religious influence and beliefs",
+   9, "Distance to the hospital and the need for transport",
+  10, "Healthcare worker attitude",
+  11, "Cost of screening",
+  12, "Myths and misconceptions",
+  13, "Poor health-seeking behaviors and lack of prioritization for screening as they are busy fending for family",
+  14, "Lack of screening programs",
+  15, "Lack of screening tools, equipment and drugs for management"
+)
+
+mean_addr = mean(imp_vs_addr$addr_mean, na.rm=T)
+mean_freq = mean(imp_vs_freq$freq_mean, na.rm=T)
+mean_imp = mean(imp_vs_addr$imp_mean, na.rm=T)
+
+barrier_table <- merge(imp_vs_addr, imp_vs_freq) %>% merge(addr_vs_freq) %>% arrange(item) %>% 
+  mutate(imp_vs_addr = case_when(imp_mean < mean_imp & addr_mean < mean_addr ~ "III",
+                                 imp_mean > mean_imp & addr_mean < mean_addr ~ "IV",
+                                 imp_mean < mean_imp & addr_mean > mean_addr ~ "II",
+                                 imp_mean > mean_imp & addr_mean > mean_addr ~ "I"),
+         imp_vs_freq =  case_when(imp_mean < mean_imp & freq_mean < mean_freq ~ "III",
+                                  imp_mean > mean_imp & freq_mean < mean_freq ~ "IV",
+                                  imp_mean < mean_imp & freq_mean > mean_freq ~ "II",
+                                  imp_mean > mean_imp & freq_mean > mean_freq ~ "I"),
+         addr_vs_freq =  case_when(addr_mean < mean_addr & freq_mean < mean_freq ~ "III",
+                                   addr_mean > mean_addr & freq_mean < mean_freq ~ "IV",
+                                   addr_mean < mean_addr & freq_mean > mean_freq ~ "II",
+                                   addr_mean > mean_addr & freq_mean > mean_freq ~ "I")) %>% 
+  mutate(Importance = sprintf("%.2f (%.2f)", imp_mean, imp_sd),
+         Addressability = sprintf("%.2f (%.2f)", addr_mean, addr_sd),
+         Frequency = sprintf("%.2f (%.2f)", freq_mean, freq_sd),
+         Quadrants = paste(imp_vs_addr, imp_vs_freq, addr_vs_freq, sep=", ")) %>% 
+  merge(barriers) %>% 
+  select(Item = item, Description, Importance, Addressability, Frequency, Quadrants)
+
+barrier_table %>% write.csv("Barrier table.csv", row.names = FALSE)
+
+```
+
+
+# Screening for depression in men
+
+```{r Importance vs addressability}
+
+imp_vars  <- names(data)[grepl("^imp_\\d+_1$", names(data))]
+addr_vars <- names(data)[grepl("^addr_\\d+_1$", names(data))]
+
+imp_vs_addr_1 <- tibble(item = 1:17,
+                        imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+                        imp_sd = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+                        addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                        addr_sd = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)))
+
+mean_x = mean(imp_vs_addr_1$imp_mean)
+mean_x
+mean_y = mean(imp_vs_addr_1$addr_mean)
+mean_y
+corr = cor(imp_vs_addr_1$imp_mean, imp_vs_addr_1$addr_mean)
+
+pearson = cor.test(imp_vs_addr_1$imp_mean, imp_vs_addr_1$addr_mean, method = "pearson")
+pearson
+pearson$estimate
+imp_vs_addr_1
+
+
+spear = cor.test(imp_vs_addr_1$imp_mean, imp_vs_addr_1$addr_mean, method = "spearman")
+spear
+spear$estimate
+
+set.seed(1)
+plot1_1 <- ggplot(imp_vs_addr_1, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: Less important/Less addressable\nII: More important/Less addressable\nIII: Less important/More addressable\nIV: More important/More addressable",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_1
+
+```
+
+
+```{r Importance vs addressability - reviewer comments}
+imp_vs_addr_1_2 <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  n_rated = sapply(data[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addr = sapply(data[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data[addr_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_addr_1_2
+View(imp_vs_addr_1_2)
+summary(data$imp_1_1)
+summary(data$imp_1_1)[c(3,2,5)]
+imp_summary <- sapply(data[imp_vars], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+imp_summary
+addr_summary <- sapply(data[addr_vars], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+addr_summary
+
+plot1_1r <- ggplot(imp_vs_addr_1, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_1r
+```
+
+```{r Importance vs frequency}
+
+imp_vars  <- names(data)[grepl("^imp_\\d+_1$", names(data))]
+freq_vars <- names(data)[grepl("^freq_\\d+_1$", names(data))]
+
+imp_vs_freq_1 <- tibble(item = 1:17,
+                      imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+                      imp_sd = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)))
+
+mean_x = mean(imp_vs_freq_1$imp_mean)
+mean_x
+mean_y = mean(imp_vs_freq_1$freq_mean)
+mean_y
+corr = cor(imp_vs_freq_1$imp_mean, imp_vs_freq_1$freq_mean)
+
+pearson = cor.test(imp_vs_freq_1$imp_mean, imp_vs_freq_1$freq_mean, method = "pearson")
+pearson
+pearson$estimate
+imp_vs_freq_1
+
+spear = cor.test(imp_vs_freq_1$imp_mean, imp_vs_freq_1$freq_mean, method = "spearman")
+spear
+spear$estimate
+
+plot2_1 <- ggplot(imp_vs_freq_1, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: Less important/Less frequent\nII: More important/Less frequent\nIII: Less important/More frequent\nIV: More important/More frequent",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_1
+
+```
+
+```{r Importance vs frequency - reviewer comments}
+imp_vs_freq_1_2 <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_freq_1_2
+View(imp_vs_freq_1_2)
+summary(data$freq_6_1)
+freq_summary <- sapply(data[freq_vars], function(x) summary(x)[c(3, 2, 5)]) %>% t()
+freq_summary
+
+plot2_1r <- ggplot(imp_vs_freq_1, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_1r
+```
+
+```{r Addressability vs frequency}
+
+addr_vars  <- names(data)[grepl("^addr_\\d+_1$", names(data))]
+freq_vars <- names(data)[grepl("^freq_\\d+_1$", names(data))]
+
+addr_vs_freq_1 <- tibble(item = 1:17,
+                      addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)))
+
+mean_x = mean(addr_vs_freq_1$addr_mean)
+mean_x
+mean_y = mean(addr_vs_freq_1$freq_mean)
+mean_y
+corr = cor(addr_vs_freq_1$addr_mean, addr_vs_freq_1$freq_mean)
+
+pearson = cor.test(addr_vs_freq_1$addr_mean, addr_vs_freq_1$freq_mean, method = "pearson")
+pearson
+pearson$estimate
+addr_vs_freq_1
+
+spear = cor.test(addr_vs_freq_1$addr_mean, addr_vs_freq_1$freq_mean, method = "spearman")
+spear
+spear$estimate
+
+plot3_1 <- ggplot(addr_vs_freq_1, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "I: Less addressable/Less frequent\nII: More addressable/Less frequent\nIII: Less addressable/More frequent\nIV: More addressable/More frequency",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_1
+
+```
+
+```{r Addressability vs frequency - reviewer comments}
+plot3_1r <- ggplot(addr_vs_freq_1, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent: Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_1r
+```
+
+```{r Patching the plots together}
+
+# Uses the "patchwork" library
+set.seed(1)
+plot1_1 + plot2_1 + plot3_1
+ggsave("Go zone plots_1.png", height = 5, width = 15)
+
+```
+
+```{r Patching the plots together - reviewer comments}
+
+# Uses the "patchwork" library
+set.seed(1)
+plot1_1r + plot2_1r + plot3_1r
+ggsave("Go zone plots_1.png", height = 5, width = 15)
+
+```
+
+```{r Sensitivity analysis depression}
+
+imp_vars  <- names(data_female)[grepl("^imp_\\d+_1$", names(data_female))]
+addr_vars <- names(data_female)[grepl("^addr_\\d+_1$", names(data_female))]
+freq_vars <- names(data_female)[grepl("^freq_\\d+_1$", names(data_female))]
+
+imp_vs_addr_female_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_female[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_female[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  n_rated = sapply(data_female[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addr = sapply(data_female[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_female[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_female[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_female[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_female[addr_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_addr_female_dep
+
+plot1_female_dep <- ggplot(imp_vs_addr_female_dep, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_female_dep
+
+imp_vs_freq_female_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_female[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_female[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_female[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  freq_mean = sapply(data_female[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd = sapply(data_female[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_female[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_female_dep
+
+plot2_female_dep <- ggplot(imp_vs_freq_female_dep, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_female_dep
+
+addr_vs_freq_female_dep <- tibble(item = 1:17,
+                      addr_mean = sapply(data_female[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_female[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_female[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_female[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_female_dep
+
+plot3_female_dep <- ggplot(addr_vs_freq_female_dep, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent: Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_female_dep
+
+###Male
+
+imp_vars  <- names(data_male)[grepl("^imp_\\d+_1$", names(data_male))]
+addr_vars <- names(data_male)[grepl("^addr_\\d+_1$", names(data_male))]
+freq_vars <- names(data_male)[grepl("^freq_\\d+_1$", names(data_male))]
+
+imp_vs_addr_male_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_male[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_male[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  n_rated = sapply(data_male[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addr = sapply(data_male[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_male[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_male[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_male[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_male[addr_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_addr_male_dep
+
+plot1_male_dep <- ggplot(imp_vs_addr_male_dep, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_male_dep
+
+imp_vs_freq_male_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_male[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_male[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_male[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  freq_mean = sapply(data_male[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd = sapply(data_male[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_male[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_male_dep
+
+plot2_male_dep <- ggplot(imp_vs_freq_male_dep, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_male_dep
+
+addr_vs_freq_male_dep <- tibble(item = 1:17,
+                      addr_mean = sapply(data_male[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_male[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_male[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_male[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_male_dep
+
+plot3_male_dep <- ggplot(addr_vs_freq_male_dep, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent: Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_male_dep
+
+#### Stakeholder - community
+
+imp_vars  <- names(data_community)[grepl("^imp_\\d+_1$", names(data_community))]
+addr_vars <- names(data_community)[grepl("^addr_\\d+_1$", names(data_community))]
+freq_vars <- names(data_community)[grepl("^freq_\\d+_1$", names(data_community))]
+
+imp_vs_addr_community_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_community[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_community[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  n_rated = sapply(data_community[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addr = sapply(data_community[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_community[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_community[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_community[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_community[addr_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_addr_community_dep
+
+plot1_community_dep <- ggplot(imp_vs_addr_community_dep, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_community_dep
+
+imp_vs_freq_community_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_community[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_community[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_community[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  freq_mean = sapply(data_community[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd = sapply(data_community[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_community[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_community_dep
+
+plot2_community_dep <- ggplot(imp_vs_freq_community_dep, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_community_dep
+
+addr_vs_freq_community_dep <- tibble(item = 1:17,
+                      addr_mean = sapply(data_community[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_community[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_community[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_community[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_community_dep
+
+plot3_community_dep <- ggplot(addr_vs_freq_community_dep, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent: Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_community_dep
+
+imp_vars  <- names(data_health)[grepl("^imp_\\d+_1$", names(data_health))]
+addr_vars <- names(data_health)[grepl("^addr_\\d+_1$", names(data_health))]
+freq_vars <- names(data_health)[grepl("^freq_\\d+_1$", names(data_health))]
+
+imp_vs_addr_health_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_health[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_health[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  n_rated = sapply(data_health[imp_vars], function(x) sum(!is.na(x))),
+  n_rated_addr = sapply(data_health[addr_vars], function(x) sum(!is.na(x))),
+  proportion_top_importance = sapply(data_health[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  addr_mean = sapply(data_health[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd = sapply(data_health[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_addressability = sapply(data_health[addr_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+
+imp_vs_addr_health_dep
+
+plot1_health_dep <- ggplot(imp_vs_addr_health_dep, aes(x = imp_mean, y = addr_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More addressable\nQuadrant II: Context-dependent - Less important, More addressable\nQuadrant III: Low priority - Less important, Less addressable\nQuadrant IV: Context-dependent - More important, Less addressable\nDashed lines: Sample mean for importance and addressability, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Addressability", title = "Importance vs addressability", subtitle = paste0("r = ", round(corr, 2),                                                            ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot1_health_dep
+
+imp_vs_freq_health_dep <- tibble(
+  item = 1:17,
+  imp_mean = sapply(data_health[imp_vars], function(x) mean(x, na.rm = TRUE)),
+  imp_sd = sapply(data_health[imp_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_importance = sapply(data_health[imp_vars], function(x) mean(x == 3, na.rm = TRUE)),
+  freq_mean = sapply(data_health[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd = sapply(data_health[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  proportion_top_frequency = sapply(data_health[freq_vars], function(x) mean(x == 3, na.rm = TRUE))
+)
+imp_vs_freq_health_dep
+
+plot2_health_dep <- ggplot(imp_vs_freq_health_dep, aes(x = imp_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More important, More frequent\nQuadrant II: Context-dependent - Less important, More frequent\nQuadrant III: Low priority - Less important, Less frequent\nQuadrant IV: Context-dependent - More important, Less frequent\nDashed lines: Sample mean for importance and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Importance", y="Frequency", title = "Importance vs frequency", subtitle = paste0("r = ", round(corr, 2), 
+ ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot2_health_dep
+
+addr_vs_freq_health_dep <- tibble(item = 1:17,
+                      addr_mean = sapply(data_health[addr_vars], function(x) mean(x, na.rm = TRUE)),
+                      addr_sd   = sapply(data_health[addr_vars], function(x) sd(x, na.rm = TRUE)),
+                      freq_mean = sapply(data_health[freq_vars], function(x) mean(x, na.rm = TRUE)),
+                      freq_sd   = sapply(data_health[freq_vars], function(x) sd(x, na.rm = TRUE)))
+addr_vs_freq_health_dep
+
+plot3_health_dep <- ggplot(addr_vs_freq_health_dep, aes(x = addr_mean, y = freq_mean)) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin = 0, ymax =  mean_y, fill = "lightpink", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin = 0, ymax =  mean_y, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin = 0, xmax =  mean_x, ymin =  mean_y, ymax = 3, fill = "grey80", alpha = 0.2) +
+  annotate("rect", xmin =  mean_x, xmax = 3, ymin =  mean_y, ymax = 3, fill = "lightgreen", alpha = 0.2) +
+  annotate("text", x = 0.05, y = 0.05, hjust = 0, vjust = 0, label = "III",  size = 5) +
+  annotate("text", x = 2.95, y = 0.05, hjust = 1, vjust = 0, label = "IV", size = 5) +
+  annotate("text", x = 0.05, y = 2.95, hjust = 0, vjust = 1, label = "II", size = 5) +
+  annotate("text", x = 2.95, y = 2.95, hjust = 1, vjust = 1, label = "I",size = 5) +
+  geom_point(alpha=0.5,  color = "black", size=3) +  
+  geom_text_repel(aes(label = item), min.segment.length = 0, segment.color = "seagreen", force=1, box.padding = 0.5) + 
+  geom_hline(yintercept =  mean_y, linetype = "dashed", color = "black", size = 0.5) +
+  geom_vline(xintercept =  mean_x, linetype = "dashed", color = "black", size = 0.5) +
+  scale_x_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3), expand = c(0, 0)) +
+  labs(caption = "Quadrant I: High priority - More addressable, More frequent\nQuadrant II: Context-dependent: Less addressable, More frequent\nQuadrant III: Low priority - Less addressable, Less frequent\nQuadrant IV: More addressable, Less frequent\nDashed lines: Sample mean for addressability and frequency, respectively.\nNumbers identify individual barriers and correspond to the barriers listed in the table",
+       x = "Addressability", y="Frequency", title = "Addressability vs frequency", subtitle = paste0("r = ", round(corr, 2),
+                  ", ρ = ", round(spear$estimate, 2))) +
+  theme_bw()
+
+plot3_health_dep
+
+```
+
+```{r Reviewer comments Spearman}
+addr_vs_freq_1 <- tibble(
+  item = 1:17,
+  addr_mean = sapply(data[addr_vars], function(x) mean(x, na.rm = TRUE)),
+  addr_sd   = sapply(data[addr_vars], function(x) sd(x, na.rm = TRUE)),
+  freq_mean = sapply(data[freq_vars], function(x) mean(x, na.rm = TRUE)),
+  freq_sd   = sapply(data[freq_vars], function(x) sd(x, na.rm = TRUE)),
+  spearman_rho = sapply(1:17, function(i) {
+    cor(data[[addr_vars[i]]],
+        data[[freq_vars[i]]],
+        method = "spearman",
+        use = "complete.obs")
+  }),
+  p_value = sapply(1:17, function(i) {
+    cor.test(data[[addr_vars[i]]],
+             data[[freq_vars[i]]],
+             method = "spearman",
+             exact = FALSE)$p.value
+  })
+)
+View(addr_vs_freq_1)
+```
+
+
+
+```{r Top strategies}
+
+# Go zone
+Reduce(intersect, list(
+  imp_vs_addr_1 %>% filter(imp_mean > mean(imp_mean, na.rm = TRUE), addr_mean > mean(addr_mean, na.rm = TRUE)) %>% pull(item),
+  imp_vs_freq_1 %>% filter(imp_mean > mean(imp_mean, na.rm = TRUE), freq_mean > mean(freq_mean, na.rm = TRUE)) %>% pull(item),
+  addr_vs_freq_1 %>% filter(addr_mean > mean(addr_mean, na.rm = TRUE), freq_mean > mean(freq_mean, na.rm = TRUE)) %>% pull(item)))
+
+
+# No go zone
+Reduce(intersect, list(
+  imp_vs_addr_1 %>% filter(imp_mean < mean(imp_mean, na.rm = TRUE), addr_mean < mean(addr_mean, na.rm = TRUE)) %>% pull(item),
+  imp_vs_freq_1 %>% filter(imp_mean < mean(imp_mean, na.rm = TRUE), freq_mean < mean(freq_mean, na.rm = TRUE)) %>% pull(item),
+  addr_vs_freq_1 %>% filter(addr_mean < mean(addr_mean, na.rm = TRUE), freq_mean < mean(freq_mean, na.rm = TRUE)) %>% pull(item)))
+
+```
+
+
+```{r Barrier tables}
+
+barriers_1 <- tribble(
+  ~item, ~Description,
+   1, "Lack of awareness of the need for screening",
+   2, "Harmful gender norms (belief that men are strong and don't get sick)",
+   3, "Stigma",
+   4, "Long queues and waiting times or unavailability of healthcare worker",
+   5, "Not feeling sick so why screen",
+   6, "Fear of diagnosis for depression",
+   7, "Talking to female service providers",
+   8, "Peer influence",
+   9, "Lack of private spaces in health facilities",
+  10, "Fear of breach of confidentiality by healthcare providers",
+  11, "Community and/or religious influence and beliefs about depression",
+  12, "Distance to the hospital and the need for transport",
+  13, "Healthcare worker attitude",
+  14, "Cost of screening",
+  15, "Myths and misconceptions",
+  16, "Poor health-seeking behaviour and lack of prioritization for screening as they are busy fending for family",
+  17, "Lack of screening tools"
+)
+
+mean_addr = mean(imp_vs_addr_1$addr_mean, na.rm=T)
+mean_freq = mean(imp_vs_freq_1$freq_mean, na.rm=T)
+mean_imp = mean(imp_vs_addr_1$imp_mean, na.rm=T)
+
+barrier_table_1 <- merge(imp_vs_addr_1, imp_vs_freq_1) %>% merge(addr_vs_freq_1) %>% arrange(item) %>% 
+  mutate(imp_vs_addr = case_when(imp_mean < mean_imp & addr_mean < mean_addr ~ "III",
+                                 imp_mean > mean_imp & addr_mean < mean_addr ~ "IV",
+                                 imp_mean < mean_imp & addr_mean > mean_addr ~ "II",
+                                 imp_mean > mean_imp & addr_mean > mean_addr ~ "I"),
+         imp_vs_freq =  case_when(imp_mean < mean_imp & freq_mean < mean_freq ~ "III",
+                                  imp_mean > mean_imp & freq_mean < mean_freq ~ "IV",
+                                  imp_mean < mean_imp & freq_mean > mean_freq ~ "II",
+                                  imp_mean > mean_imp & freq_mean > mean_freq ~ "I"),
+         addr_vs_freq =  case_when(addr_mean < mean_addr & freq_mean < mean_freq ~ "III",
+                                   addr_mean > mean_addr & freq_mean < mean_freq ~ "IV",
+                                   addr_mean < mean_addr & freq_mean > mean_freq ~ "II",
+                                   addr_mean > mean_addr & freq_mean > mean_freq ~ "I")) %>% 
+  mutate(Importance = sprintf("%.2f (%.2f)", imp_mean, imp_sd),
+         Addressability = sprintf("%.2f (%.2f)", addr_mean, addr_sd),
+         Frequency = sprintf("%.2f (%.2f)", freq_mean, freq_sd),
+         Quadrants = paste(imp_vs_addr, imp_vs_freq, addr_vs_freq, sep=", ")) %>% 
+  merge(barriers_1) %>% 
+  select(Item = item, Description, Importance, Addressability, Frequency, Quadrants)
+
+barrier_table_1 %>% write.csv("Barrier table_1.csv", row.names = FALSE)
+
+```
+
+```{r Discovery of the 2 stakeholders that did not provide a rating}
+data %>%
+  filter(if_any(all_of(imp_vars), is.na)) %>%
+  select(record_id, all_of(imp_vars))
+data %>%
+  filter(if_any(all_of(imp_vars), is.na)) %>%
+  select(record_id, all_of(addr_vars))
+data %>%
+  filter(record_id %in% c(1016, 1030)) %>%
+  select(record_id, all_of(imp_vars), all_of(addr_vars), all_of(freq_vars))
+```
+
