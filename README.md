@@ -1,7 +1,5 @@
 # Prioritizing Barriers to Hypertension, Diabetes, and Depression Screening Among Men in Homa Bay, Kenya: A Cross-Sectional Study of Stakeholder Perspective
 
-Dataset DOI: [10.5061/dryad.2fqz61363](https://doi.org/10.5061/dryad.2fqz61363)
-
 ## Description of the data and file structure
 
 This was a cross-sectional study that sought to prioritize barriers to screening for hypertension, diabetes and depression among men. A list of pre-identified barriers generated from formative work of an ongoing study evaluating the feasibility of integrating screening for hypertension, diabetes and depression into the secondary distribution of HIV self-testing (HIVST) was generated and mapped onto the Socio-ecological Model. A total of 15 barriers to screening for both hypertension and diabetes were identified, and 17 distinct barriers were identified specifically for screening for depression among the men. The identified implementation barriers were then prioritized using the 2023 version of the “Prioritizing Implementation Barriers toolkit for Designing an Implementation Initiative”. Key stakeholder representatives individually ranked each barrier, using a four-point Likert scale administered through a structured online Research Electronic Data Capture (REDCAP) survey. Likert score rankings ranged from 0 (never impacts/not at all addressable) to 3 (always impacts/very addressable) with higher scores indicating more favorable ratings. The collected data were cleaned, coded, and analysed to address the study objectives.
